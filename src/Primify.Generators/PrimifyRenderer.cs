@@ -75,7 +75,7 @@ internal static class PrimifyRenderer
             writer.WriteLine($"[global::Newtonsoft.Json.JsonConverter(typeof(global::Primify.Converters.NewtonsoftJsonConverter<{name}, {type}>))]");
         }
 
-        writer.WriteLine($"{modifier}partial {model.Keyword} {name} : global::Primify.IPrimify<{name}, {type}>, global::System.IEquatable<{name}>");
+        writer.WriteLine($"{modifier}partial {model.Keyword} {name} : global::Primify.IPrimify<{name}, {type}>");
         writer.OpenBrace();
         writer.WriteLine("/// <summary>Gets the wrapped primitive value.</summary>");
         writer.WriteLine($"public {type} Value {{ get; }}");
@@ -87,17 +87,8 @@ internal static class PrimifyRenderer
         AppendTryFrom(writer, model);
         writer.BlankLine();
         AppendPrimitiveConversions(writer, model);
-
-        if (!model.IsRecord)
-        {
-            var toStringBody = model.WrappedTypeIsReferenceType
-                ? "Value?.ToString() ?? string.Empty"
-                : "Value.ToString()";
-            writer.BlankLine();
-            writer.WriteLine("/// <summary>Returns the string form of the underlying value.</summary>");
-            writer.WriteLine($"public override string ToString() => {toStringBody};");
-        }
-
+        writer.BlankLine();
+        AppendToString(writer, model);
         WriteEqualityMembers(writer, model);
         writer.CloseBrace();
     }
@@ -119,20 +110,16 @@ internal static class PrimifyRenderer
 
         if (model.WrappedTypeIsReferenceType)
         {
-            writer.WriteLine("if (value is null)");
-            writer.OpenBrace();
-            writer.WriteLine("throw new global::System.ArgumentNullException(nameof(value));");
-            writer.CloseBrace();
+            writer.WriteLine("global::System.ArgumentNullException.ThrowIfNull(value);");
             writer.BlankLine();
         }
 
-        writer.WriteLine("var processedValue = value;");
         if (model.HasNormalize)
         {
-            writer.WriteLine("processedValue = Normalize(processedValue);");
+            writer.WriteLine("value = Normalize(value);");
             if (model.WrappedTypeIsReferenceType)
             {
-                writer.WriteLine("if (processedValue is null)");
+                writer.WriteLine("if (value is null)");
                 writer.OpenBrace();
                 writer.WriteLine("throw new global::System.ArgumentNullException(nameof(value), \"Normalize returned null.\");");
                 writer.CloseBrace();
@@ -141,10 +128,10 @@ internal static class PrimifyRenderer
 
         if (model.HasValidate)
         {
-            writer.WriteLine("Validate(processedValue);");
+            writer.WriteLine("Validate(value);");
         }
 
-        writer.WriteLine($"return new {name}(processedValue);");
+        writer.WriteLine($"return new {name}(value);");
         writer.CloseBrace();
     }
 
@@ -189,16 +176,27 @@ internal static class PrimifyRenderer
         writer.WriteLine($"public static explicit operator {name}({type} value) => From(value);");
         writer.WriteLine("/// <summary>Returns the underlying primitive value.</summary>");
         writer.WriteLine("/// <exception cref=\"global::System.ArgumentNullException\">The wrapper reference is null.</exception>");
+        writer.WriteLine("/// <param name=\"value\">The wrapper instance.</param>");
         if (model.IsValueType)
         {
-            writer.WriteLine("/// <param name=\"value\">The wrapper instance.</param>");
             writer.WriteLine($"public static implicit operator {type}({name} value) => value.Value;");
         }
         else
         {
-            writer.WriteLine("/// <param name=\"value\">The wrapper instance.</param>");
             writer.WriteLine($"public static implicit operator {type}({name}? value) => value is null ? throw new global::System.ArgumentNullException(nameof(value)) : value.Value;");
         }
+    }
+
+    private static void AppendToString(SourceWriter writer, PrimifyModel model)
+    {
+        // One shape for every wrapper kind: the bare underlying value. Record wrappers would otherwise
+        // print "TypeName { Value = ... }", which leaks the wrapper's shape into logs and messages.
+        var body = model.WrappedTypeIsReferenceType || model.WrapsNullableValueType
+            ? "Value?.ToString() ?? string.Empty"
+            : "Value.ToString()";
+
+        writer.WriteLine("/// <summary>Returns the string form of the underlying value.</summary>");
+        writer.WriteLine($"public override string ToString() => {body};");
     }
 
     private static void WriteEqualityMembers(SourceWriter writer, PrimifyModel model)
@@ -213,12 +211,12 @@ internal static class PrimifyRenderer
         var (equalsExpr, hashCodeExpr) = GetEqualityExpressions(model.EqualityStrategy, model.WrappedTypeQualified!);
 
         writer.BlankLine();
+        writer.WriteLine("/// <summary>Determines whether the specified object wraps an equal value.</summary>");
+        writer.WriteLine($"public override bool Equals(object? obj) => obj is {name} other && Equals(other);");
+        writer.BlankLine();
 
         if (model.IsValueType)
         {
-            writer.WriteLine("/// <summary>Determines whether the specified object wraps an equal value.</summary>");
-            writer.WriteLine($"public override bool Equals(object? obj) => obj is {name} other && Equals(other);");
-            writer.BlankLine();
             writer.WriteLine("/// <summary>Determines whether the other instance wraps an equal value.</summary>");
             writer.WriteLine($"public bool Equals({name} other)");
             writer.OpenBrace();
@@ -236,13 +234,10 @@ internal static class PrimifyRenderer
             return;
         }
 
-        writer.WriteLine("/// <summary>Determines whether the specified object wraps an equal value.</summary>");
-        writer.WriteLine($"public override bool Equals(object? obj) => obj is {name} other && Equals(other);");
-        writer.BlankLine();
         writer.WriteLine("/// <summary>Determines whether the other instance wraps an equal value.</summary>");
         writer.WriteLine($"public bool Equals({name}? other)");
         writer.OpenBrace();
-        writer.WriteLine("if (global::System.Object.ReferenceEquals(null, other)) return false;");
+        writer.WriteLine("if (other is null) return false;");
         writer.WriteLine("if (global::System.Object.ReferenceEquals(this, other)) return true;");
         writer.WriteLine($"return {equalsExpr("Value", "other.Value")};");
         writer.CloseBrace();
@@ -271,7 +266,7 @@ internal static class PrimifyRenderer
             ),
             _ => (
                 (left, right) => $"global::System.Collections.Generic.EqualityComparer<{wrappedType}>.Default.Equals({left}, {right})",
-                value => $"global::System.Collections.Generic.EqualityComparer<{wrappedType}>.Default.GetHashCode({value})"
+                value => $"global::System.Collections.Generic.EqualityComparer<{wrappedType}>.Default.GetHashCode({value}!)"
             )
         };
 }

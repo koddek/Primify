@@ -1,5 +1,6 @@
 namespace Primify.Converters;
 
+using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -15,13 +16,20 @@ using System.Text.Json.Serialization.Metadata;
 /// validation exception instead of producing an unvalidated instance. System.Text.Json resolves JSON
 /// <c>null</c> before calling this converter for a reference-type wrapper, which therefore reads back as
 /// <see langword="null"/>. A value-type wrapper has no such representation, so it rejects the token with a
-/// <see cref="JsonException"/> that names the wrapper instead of the primitive it wraps.
+/// <see cref="JsonException"/> that names the wrapper instead of the primitive it wraps; the exception is a
+/// wrapper around <c>Nullable&lt;T&gt;</c>, where JSON <c>null</c> is a real value.
 /// </remarks>
 /// <typeparam name="TWrapper">The generated wrapper type.</typeparam>
 /// <typeparam name="TValue">The underlying primitive type.</typeparam>
 public sealed class SystemTextJsonConverter<TWrapper, TValue> : JsonConverter<TWrapper>
     where TWrapper : IPrimify<TWrapper, TValue>
 {
+    // Converter instances are cached per JsonSerializerOptions, so resolving the inner type info once
+    // removes a metadata lookup from every read and write. The options reference is compared because a
+    // converter instance may be shared between options objects through Converters collections.
+    private JsonSerializerOptions? _cachedOptions;
+    private JsonTypeInfo<TValue>? _cachedTypeInfo;
+
     /// <summary>
     /// Reads the bare primitive from the current JSON token and rebuilds a validated wrapper.
     /// </summary>
@@ -30,7 +38,7 @@ public sealed class SystemTextJsonConverter<TWrapper, TValue> : JsonConverter<TW
     /// <param name="options">The serializer options used for the inner value.</param>
     /// <returns>A wrapper instance rebuilt through <see cref="IPrimify{TSelf, TValue}.From(TValue)"/>.</returns>
     /// <exception cref="JsonException">
-    /// The payload was JSON <c>null</c>, which a value-type wrapper cannot represent.
+    /// The payload was JSON <c>null</c> and the wrapper cannot represent it.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The payload held a value that the wrapper's <c>Validate</c> hook rejected.
@@ -39,13 +47,20 @@ public sealed class SystemTextJsonConverter<TWrapper, TValue> : JsonConverter<TW
     {
         if (reader.TokenType == JsonTokenType.Null)
         {
+            // A wrapper around Nullable<T> can hold null, so the null token is its value. A non-nullable
+            // value-type wrapper cannot represent it, and a reference-type wrapper never reaches this
+            // converter for a null token because System.Text.Json resolves that first.
+            if (Nullable.GetUnderlyingType(typeof(TValue)) is not null)
+            {
+                return TWrapper.From(default!);
+            }
+
             throw new JsonException(
-                $"Cannot read JSON null as {typeof(TWrapper)}, which is a value type. " +
+                $"Cannot read JSON null as {typeof(TWrapper)}. " +
                 "Use a nullable wrapper property to represent a missing value.");
         }
 
-        var typeInfo = (JsonTypeInfo<TValue>)options.GetTypeInfo(typeof(TValue));
-        var innerValue = JsonSerializer.Deserialize(ref reader, typeInfo);
+        var innerValue = JsonSerializer.Deserialize(ref reader, GetTypeInfo(options));
         if (innerValue is null)
         {
             throw new JsonException(
@@ -62,8 +77,19 @@ public sealed class SystemTextJsonConverter<TWrapper, TValue> : JsonConverter<TW
     /// <param name="value">The wrapper whose underlying value is written.</param>
     /// <param name="options">The serializer options forwarded for the inner value.</param>
     public override void Write(Utf8JsonWriter writer, TWrapper value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value.Value, GetTypeInfo(options));
+
+    private JsonTypeInfo<TValue> GetTypeInfo(JsonSerializerOptions options)
     {
-        var typeInfo = (JsonTypeInfo<TValue>)options.GetTypeInfo(typeof(TValue));
-        JsonSerializer.Serialize(writer, value.Value, typeInfo);
+        var cached = _cachedTypeInfo;
+        if (cached is not null && ReferenceEquals(options, _cachedOptions))
+        {
+            return cached;
+        }
+
+        cached = (JsonTypeInfo<TValue>)options.GetTypeInfo(typeof(TValue));
+        _cachedTypeInfo = cached;
+        _cachedOptions = options;
+        return cached;
     }
 }

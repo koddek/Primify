@@ -96,27 +96,38 @@ internal record ContainingTypeModel(
     bool IsGeneric
 );
 
-internal readonly record struct EquatableArray<T>(T[] Items) : IEquatable<EquatableArray<T>>
+/// <summary>
+/// A value-equatable view over an array, so incremental models compare by content instead of by
+/// reference. The backing array may be absent (default instances), and <see cref="Items"/> never
+/// returns null, so callers cannot trip over a null array.
+/// </summary>
+internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>
     where T : IEquatable<T>
 {
+    private readonly T[]? _items;
+
+    public EquatableArray(T[] items) => _items = items;
+
     public static EquatableArray<T> Empty { get; } = new([]);
 
-    public bool IsEmpty => Items is null || Items.Length == 0;
+    public T[] Items => _items ?? [];
 
-    public bool Any(Func<T, bool> predicate) => Items is not null && Items.Any(predicate);
+    public bool IsEmpty => _items is null || _items.Length == 0;
 
-    public string Join(Func<T, string> selector) => Items is null
-        ? string.Empty
-        : string.Join(".", Items.Select(selector));
+    public bool Any(Func<T, bool> predicate) => ((IEnumerable<T>)Items).Any(predicate);
 
-    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)(Items ?? [])).GetEnumerator();
+    public string Join(Func<T, string> selector) => string.Join(".", Items.Select(selector));
 
-    public bool Equals(EquatableArray<T> other) => (Items ?? []).SequenceEqual(other.Items ?? []);
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)Items).GetEnumerator();
+
+    public bool Equals(EquatableArray<T> other) => Items.AsSpan().SequenceEqual(other.Items);
+
+    public override bool Equals(object? obj) => obj is EquatableArray<T> other && Equals(other);
 
     public override int GetHashCode()
     {
         var hash = 17;
-        foreach (var item in Items ?? [])
+        foreach (var item in Items)
         {
             hash = (hash * 31) + item.GetHashCode();
         }

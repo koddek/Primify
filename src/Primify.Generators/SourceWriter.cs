@@ -30,8 +30,14 @@ internal sealed class SourceWriter
     }
 
     /// <summary>Pops the indentation depth by one.</summary>
+    /// <exception cref="InvalidOperationException">The writer is already at depth zero.</exception>
     public SourceWriter PopIndent()
     {
+        if (Depth == 0)
+        {
+            throw new InvalidOperationException("Cannot pop indentation below zero.");
+        }
+
         Depth--;
         return this;
     }

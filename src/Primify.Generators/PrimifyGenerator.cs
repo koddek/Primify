@@ -25,10 +25,10 @@ public sealed class PrimifyGenerator : IIncrementalGenerator
     private static readonly ConditionalWeakTable<SyntaxTree, string[]> PrimifyAliasCache = new();
 
     private static readonly string[] CommonReservedMembers =
-        ["Value", "From", "TryFrom", "op_Implicit", "op_Explicit"];
+        ["Value", "From", "TryFrom", "op_Implicit", "op_Explicit", "ToString"];
 
     private static readonly string[] EqualityReservedMembers =
-        ["ToString", "Equals", "GetHashCode", "op_Equality", "op_Inequality"];
+        ["Equals", "GetHashCode", "op_Equality", "op_Inequality"];
 
     // Every non-special type the generator emits is global::-qualified through this format. Special types
     // (int, string, ...) stay keywords — they cannot be shadowed — and nullability annotations are kept so
@@ -159,11 +159,15 @@ public sealed class PrimifyGenerator : IIncrementalGenerator
             return null;
         }
 
-        var attr = typeSymbol.GetAttributes().FirstOrDefault(IsPrimifyAttribute);
-        if (attr is null)
+        var primifyAttributes = typeSymbol.GetAttributes().Where(IsPrimifyAttribute).Take(2).ToArray();
+        if (primifyAttributes.Length != 1)
         {
+            // No attribute: not a wrapper. Two or more: the compiler already reports CS0579
+            // (AllowMultiple is false), and emitting both models would collide on the hint name.
             return null;
         }
+
+        var attr = primifyAttributes[0];
 
         var wrappedTypeSymbol = attr.AttributeClass?.TypeArguments.FirstOrDefault();
         var wrappedType = wrappedTypeSymbol?.ToDisplayString();
@@ -209,7 +213,7 @@ public sealed class PrimifyGenerator : IIncrementalGenerator
             rejections.Add(new InvalidTypeRejection(typeName));
         }
 
-        var unsupportedReason = GetUnsupportedDeclarationReason(node, typeSymbol, containingTypes);
+        var unsupportedReason = GetUnsupportedDeclarationReason(node, typeSymbol, wrappedTypeSymbol, containingTypes);
         if (unsupportedReason is { } reason)
         {
             rejections.Add(new UnsupportedDeclarationRejection(typeName, reason));
@@ -271,6 +275,13 @@ public sealed class PrimifyGenerator : IIncrementalGenerator
                 context.ReportDiagnostic(rejection.Create(location));
             }
 
+            return;
+        }
+
+        // Every rejection is reported above and a missing wrapped type always carries one (PRIT001),
+        // so this is a defensive stop rather than a reachable path.
+        if (model.WrappedType is null || model.WrappedTypeQualified is null)
+        {
             return;
         }
 
@@ -355,14 +366,33 @@ public sealed class PrimifyGenerator : IIncrementalGenerator
     }
 
     private static bool HasSourceMember(INamedTypeSymbol typeSymbol, string name) =>
-        typeSymbol.GetMembers(name).Any(member => member.DeclaringSyntaxReferences.Length > 0);
+        typeSymbol.GetMembers(name).Any(member => !member.IsImplicitlyDeclared && member.DeclaringSyntaxReferences.Length > 0);
 
     private static string? GetUnsupportedDeclarationReason(
         TypeDeclarationSyntax node,
         INamedTypeSymbol typeSymbol,
+        ITypeSymbol? wrappedType,
         EquatableArray<ContainingTypeModel> containingTypes)
     {
-        if (typeSymbol.Arity > 0 || containingTypes.Items?.Any(type => type.IsGeneric) == true)
+        if (wrappedType is not null)
+        {
+            if (SymbolEqualityComparer.Default.Equals(wrappedType, typeSymbol))
+            {
+                return "a wrapper cannot wrap itself";
+            }
+
+            if (wrappedType.IsRefLikeType)
+            {
+                return "ref-like wrapped types are not supported";
+            }
+
+            if (wrappedType is INamedTypeSymbol { IsStatic: true })
+            {
+                return "static wrapped types are not supported";
+            }
+        }
+
+        if (typeSymbol.Arity > 0 || containingTypes.Any(static type => type.IsGeneric))
         {
             return "generic wrappers and wrappers nested in generic types are not supported";
         }

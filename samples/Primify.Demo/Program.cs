@@ -10,17 +10,17 @@ public static class Program
         Console.WriteLine("Hello, World!");
 
         var c1 = ItemNumber.From(100);
-        Console.WriteLine(c1.ToString()); // ItemNumber { Value = 100 }
+        Console.WriteLine(c1.ToString()); // 100
         Console.WriteLine(c1.Value); // 100
         Console.WriteLine();
 
         var s1 = ItemWeight.From(199.88);
-        Console.WriteLine(s1.ToString()); // ItemWeight { Value = 199.88 }
+        Console.WriteLine(s1.ToString()); // 199.88
         Console.WriteLine(s1.Value); // 199.88
         Console.WriteLine();
 
         var val = ItemName.From("bar");
-        Console.WriteLine(val.ToString()); // ItemName { Value = bar }
+        Console.WriteLine(val.ToString()); // bar
         Console.WriteLine(val.Value); // bar
         Console.WriteLine();
 

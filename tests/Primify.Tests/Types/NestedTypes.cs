@@ -2,6 +2,7 @@ using Primify.Attributes;
 
 namespace Primify.Generator.Tests.Types;
 
+// A wrapper nested in an interface: the generated part must reopen the interface and stay usable.
 public partial interface IUsers
 {
     public sealed partial record Male
@@ -21,7 +22,7 @@ public partial interface IUsers
     }
 }
 
-// Nested struct containing a Primify type
+// A wrapper nested in a struct.
 public partial struct NestedStructContainer
 {
     public InnerStructId Id { get; set; }
@@ -30,7 +31,7 @@ public partial struct NestedStructContainer
     public partial struct InnerStructId;
 }
 
-// Nested record class containing a Primify type
+// A wrapper nested in a record class.
 public partial record class NestedRecordClassContainer
 {
     public InnerRecordClassId Id { get; set; } = null!;
