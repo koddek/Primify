@@ -1,6 +1,6 @@
 # Primify API
 
-Primify multi-targets .NET 10 and .NET 11. The package contains the runtime support library and the incremental source generator, and has
+Primify targets .NET 11. The package contains the runtime support library and the incremental source generator, and has
 no package dependencies. Serializer adapters for Newtonsoft.Json and LiteDB are generated into the consumer assembly at
 compile time, only when that package is referenced; System.Text.Json ships in the framework and is always wired up.
 
@@ -8,7 +8,7 @@ compile time, only when that package is referenced; System.Text.Json ships in th
 
 | Namespace | Contents |
 |---|---|
-| `Primify` | `IPrimify<TSelf, TValue>`, the contract every generated wrapper implements |
+| `Primify` | `IPrimify<TSelf, TValue>`, the contract every generated wrapper implements (`Value`, `From`, `TryFrom`, `IEquatable<TSelf>`) |
 | `Primify.Attributes` | `PrimifyAttribute<TPrimitive>` |
 | `Primify.Converters` | `SystemTextJsonConverter<TWrapper, TValue>` (Newtonsoft.Json and LiteDB adapters are generated into the consumer, not shipped here) |
 
@@ -26,13 +26,17 @@ using Primify.Attributes;
 public sealed partial record class UserName;
 ```
 
-The generator owns these member names: `Value`, `From`, `TryFrom`, conversion operators, and, for non-record wrappers,
-`ToString`, equality members, and equality operators. A user declaration of one of these members reports PRIT006.
+The generator owns these member names: `Value`, `From`, `TryFrom`, `ToString`, conversion operators, and, for
+non-record wrappers, equality members and equality operators. A user declaration of one of these members reports
+PRIT006.
 
 `AllowMultiple` is `false`, so two attributed partial declarations of the same type are a `CS0579` compile error
 reported by the compiler, not by Primify.
 
 ## Construction
+
+Every wrapper implements `IPrimify<TSelf, TValue>`, which carries `Value`, `From`, `TryFrom`, and `IEquatable<TSelf>`, so
+generic code can construct, validate, and compare a wrapper without knowing its concrete type.
 
 | Member | Behavior |
 |---|---|
@@ -85,7 +89,8 @@ Each diagnostic carries a `helpLinkUri` pointing at this section, so the IDE's h
 
 The generated converter writes the underlying primitive and rebuilds through `From`. System.Text.Json resolves JSON
 `null` before the converter runs, so a reference-type wrapper reads back as `null`. A value-type wrapper has no null
-representation and throws a `JsonException` naming the wrapper; declare the property as `Wrapper?` instead.
+representation and throws a `JsonException` naming the wrapper; declare the property as `Wrapper?` instead. A wrapper
+around `Nullable<T>` reads JSON `null` as its null value.
 
 The reflection-based serializer (default options) is the zero-configuration path. The System.Text.Json source generator
 cannot see attributes attached by another source generator, so the `[JsonConverter]` on a generated wrapper is inert when
@@ -125,3 +130,6 @@ Record wrappers use compiler-generated equality. Plain wrappers compare with ord
 the type's own `==` when that operator is reflexive, and with `EqualityComparer<T>.Default` otherwise. The strategy is
 chosen from the wrapped symbol, not from how it was spelled, so an alias or `global::` qualification does not change
 it. Floating-point wrappers therefore treat `NaN` as equal to another `NaN` value.
+
+`ToString` returns the bare underlying value for every wrapper kind. Record wrappers no longer use the compiler's
+`TypeName { Value = ... }` format.

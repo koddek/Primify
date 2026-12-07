@@ -51,7 +51,7 @@ values instantly.
 
 ## Installation
 
-Primify is distributed as a NuGet package. The current package multi-targets .NET 10 (LTS) and .NET 11.
+Primify is distributed as a NuGet package. The current package targets .NET 11.
 
 ```bash
 dotnet add package Primify
@@ -157,11 +157,10 @@ var invalidProduct = ProductNumber.Undefined;
 string productName = product1.Value;
 int productNumber = productNum1.Value;
 
-// String representation. Record wrappers keep the compiler's ToString, so they print
-// "TypeName { Value = ... }". Plain struct/class wrappers print the bare underlying value.
-Console.WriteLine(product1);   // "ProductName { Value = Premium Widget }"  (record class)
-Console.WriteLine(productNum1); // "ProductNumber { Value = 42 }"             (record struct)
-Console.WriteLine(IntStruct.From(42)); // "42"                              (plain struct)
+// String representation. Every wrapper prints its bare underlying value.
+Console.WriteLine(product1);   // "Premium Widget"        (record class)
+Console.WriteLine(productNum1); // "42"                    (record struct)
+Console.WriteLine(IntStruct.From(42)); // "42"             (plain struct)
 
 // Equality comparison works as expected
 var product2 = ProductName.From("Premium Widget");
@@ -358,7 +357,8 @@ public class ProductEntity
 
 On deserialization System.Text.Json resolves JSON `null` before the converter runs, so a reference-type wrapper reads
 back as `null`. A value-type wrapper has no null representation, so it throws a `JsonException` that names the wrapper
-rather than the primitive. Declare the property as `Wrapper?` to represent a missing value.
+rather than the primitive. Declare the property as `Wrapper?` to represent a missing value. A wrapper around
+`Nullable<T>` is the exception: JSON `null` is read as its `null` value.
 
 ## Supported Primitive Types
 
@@ -433,7 +433,7 @@ Primify is two assemblies acting as one:
 
    | Namespace | Contents |
    |---|---|
-   | `Primify` | `IPrimify<TSelf, TValue>`, the one contract every generated wrapper implements |
+   | `Primify` | `IPrimify<TSelf, TValue>`, the one contract every generated wrapper implements: `Value`, `From`, `TryFrom`, and equality |
    | `Primify.Attributes` | `PrimifyAttribute<TPrimitive>` |
    | `Primify.Converters` | `SystemTextJsonConverter<,>` |
 
@@ -454,6 +454,20 @@ static TSelf Remap<TSelf, TValue>(TSelf wrapper, Func<TValue, TValue> transform)
     where TSelf : IPrimify<TSelf, TValue>
     => TSelf.From(transform(wrapper.Value));
 ```
+
+### Upgrading from 3.0
+
+Breaking changes in the next release:
+
+- **`IPrimify<TSelf, TValue>` is now the complete wrapper contract.** It inherits `IEquatable<TSelf>` and declares
+  `static abstract bool TryFrom(TValue value, out TSelf result)` next to `Value` and `From`. Generic code no longer
+  needs to know the wrapper's concrete members. Hand-written implementers must add `TryFrom` and equality.
+- **`ToString` is uniform.** Every wrapper kind, records included, returns the bare underlying value. Record wrappers
+  no longer print `TypeName { Value = ... }`. `ToString` is now reserved for every kind, so declaring it yourself
+  reports PRIT006.
+- **Wrappers around `Nullable<T>` accept JSON `null`.** System.Text.Json reads `null` as the wrapper's null value
+  instead of throwing.
+- **The package targets `net11.0` only.** The `net10.0` asset is gone; .NET 10 consumers stay on the 3.0 package.
 
 ### Upgrading to 2.0
 

@@ -5,7 +5,7 @@ description: Use when creating or consuming Primify wrapper types, adding [Primi
 
 # Primify
 
-Primify is a .NET 10 and .NET 11 incremental source generator. It completes `[Primify<T>]` annotated partial types with
+Primify is a .NET 11 incremental source generator. It completes `[Primify<T>]` annotated partial types with
 strongly-typed wrapper members, validation, equality, conversion operators, and serializer adapters.
 
 ## Package layout
@@ -13,12 +13,12 @@ strongly-typed wrapper members, validation, equality, conversion operators, and 
 The `Primify` NuGet package has no dependencies and contains:
 
 - `Primify.Generators.dll` under `analyzers/dotnet/cs` (netstandard2.0, so any consumer SDK can load it).
-- `IPrimify<,>` in `Primify`, the contract every generated wrapper implements.
+- `IPrimify<,>` in `Primify`, the contract every generated wrapper implements (`Value`, `From`, `TryFrom`, equality).
 - `PrimifyAttribute<T>` in `Primify.Attributes`.
 - The System.Text.Json adapter `SystemTextJsonConverter<,>` in `Primify.Converters`.
 - This skill at `skills/primify/SKILL.md`.
 
-The package ships `lib/net10.0` (LTS) and `lib/net11.0` assets and is `IsAotCompatible` and `IsTrimmable`. The
+The package ships a `lib/net11.0` asset and is `IsAotCompatible` and `IsTrimmable`. The
 runtime's System.Text.Json adapter is trimming- and Native AOT-safe; see the System.Text.Json section for the one
 registration step a source-gen consumer needs.
 
@@ -90,10 +90,9 @@ For a wrapper `W` around `T`:
 | `static bool TryFrom(T value, out W result)` | Returns `false` when `From` throws, whatever the exception type. Class results are null on failure. |
 | `explicit operator W(T value)` | Same validation pipeline as `From`. |
 | `implicit operator T(W value)` | Reads the underlying primitive; a null wrapper reference throws `ArgumentNullException`. |
-| `ToString` and equality | Record types use compiler-generated members; plain types use generated members. |
+| `ToString` and equality | Every wrapper prints the bare underlying value. Record types use compiler equality; plain types use generated equality. |
 
-Plain `class`/`struct` wrappers print the bare underlying value from `ToString`. Record wrappers keep the compiler's
-`ToString`, which prints `TypeName { Value = ... }`.
+Every wrapper prints its bare underlying value from `ToString`; records no longer print `TypeName { Value = ... }`.
 
 Use `From` at trusted construction sites and `TryFrom` at input, configuration, and external-data boundaries. Do not use
 `default` as proof of validity. Sentinel values call the private constructor and bypass hooks by design.
@@ -105,7 +104,7 @@ Use `From` at trusted construction sites and `TryFrom` at input, configuration, 
 The generated converter writes the bare primitive and rebuilds through `From`. Nullable wrapper properties can be null.
 System.Text.Json resolves JSON `null` before the converter runs, so a reference-type wrapper reads back as `null`. A
 value-type wrapper throws a `JsonException` naming the wrapper, because it cannot represent a missing value; declare the
-property as `Wrapper?`.
+property as `Wrapper?`. A wrapper around `Nullable<T>` reads JSON `null` as its null value.
 
 This applies to the reflection-based serializer (default options). The System.Text.Json source generator cannot see
 attributes from another source generator, so under a `JsonSerializerContext` (required for Native AOT) the wrapper's
